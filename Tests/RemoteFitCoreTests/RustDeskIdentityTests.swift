@@ -10,16 +10,51 @@ final class RustDeskIdentityTests: XCTestCase {
         XCTAssertNil(RustDeskWindowTitle.peerID(in: "1283940661"))
         XCTAssertNil(RustDeskWindowTitle.peerID(in: "1283940661 - rustdesk"))
         XCTAssertNil(RustDeskWindowTitle.peerID(in: "File Transfer - RustDesk"))
+        XCTAssertNil(RustDeskWindowTitle.peerID(in: "Remote Desktop - RustDesk"))
+        XCTAssertNil(RustDeskWindowTitle.peerID(in: "Port Forward - RustDesk"))
+        XCTAssertNil(RustDeskWindowTitle.peerID(in: "View Camera - RustDesk"))
+        XCTAssertNil(RustDeskWindowTitle.peerID(in: "Terminal - RustDesk"))
+        XCTAssertNil(RustDeskWindowTitle.peerID(in: "Waiting - RustDesk"))
+        XCTAssertNil(RustDeskWindowTitle.peerID(in: "1283940661 - Remote Desktop - RustDesk"))
+        XCTAssertNil(RustDeskWindowTitle.peerID(in: "1283940661 - File Transfer - RustDesk"))
         XCTAssertNil(RustDeskWindowTitle.peerID(in: " - RustDesk"))
         XCTAssertNil(RustDeskWindowTitle.peerID(in: ""))
     }
 
-    func testSourceAddressIsNotADeviceKey() {
-        XCTAssertNil(RustDeskWindowTitle.peerID(in: "10.8.0.1 - RustDesk"))
-        XCTAssertNil(RustDeskWindowTitle.peerID(in: "192.168.1.20 - RustDesk"))
-        XCTAssertNil(RustDeskWindowTitle.peerID(in: "fd00::1 - RustDesk"))
-        XCTAssertFalse(RustDeskWindowTitle.isPeerID("10.8.0.1"))
-        XCTAssertFalse(RustDeskWindowTitle.isPeerID("192.168.1.20"))
+    func testPeerIDParsesHostnameSuffixDirectIPCustomIDAndAlias() {
+        let withHost = RustDeskWindowTitle.parse("1283940661@MacBook-Pro - RustDesk")
+        XCTAssertEqual(withHost, .init(peerID: "1283940661", isNumericID: true, isCanonical: true))
+
+        let hostWithDash = RustDeskWindowTitle.parse("1283940661@My - Mac - RustDesk")
+        XCTAssertEqual(hostWithDash, .init(peerID: "1283940661", isNumericID: true, isCanonical: true))
+
+        let ipv4 = RustDeskWindowTitle.parse("192.168.1.20 - RustDesk")
+        XCTAssertEqual(ipv4, .init(peerID: "192.168.1.20", isNumericID: false, isCanonical: true))
+
+        let ipv4Host = RustDeskWindowTitle.parse("10.8.0.1@office-pc - RustDesk")
+        XCTAssertEqual(ipv4Host, .init(peerID: "10.8.0.1", isNumericID: false, isCanonical: true))
+
+        let ipv6 = RustDeskWindowTitle.parse("fd00::1 - RustDesk")
+        XCTAssertEqual(ipv6, .init(peerID: "fd00::1", isNumericID: false, isCanonical: true))
+
+        let custom = RustDeskWindowTitle.parse("work_pc-01@DESKTOP-123 - RustDesk")
+        XCTAssertEqual(custom, .init(peerID: "work_pc-01", isNumericID: false, isCanonical: true))
+
+        let aliasWithHost = RustDeskWindowTitle.parse("办公室电脑@DESKTOP-ABC - RustDesk")
+        XCTAssertEqual(aliasWithHost, .init(peerID: "办公室电脑", isNumericID: false, isCanonical: false))
+
+        let aliasOnly = RustDeskWindowTitle.parse("办公室电脑 - RustDesk")
+        XCTAssertEqual(aliasOnly, .init(peerID: "办公室电脑", isNumericID: false, isCanonical: false))
+
+        let aliasWithDash = RustDeskWindowTitle.parse("My - Laptop@MacBook - RustDesk")
+        XCTAssertEqual(aliasWithDash, .init(peerID: "My - Laptop", isNumericID: false, isCanonical: false))
+    }
+
+    func testCMBodyExtractsCanonicalPeerIDOnly() {
+        XCTAssertEqual(RustDeskCMBody.peerID(in: ["办公室电脑", "(1283940661)", "00:12:34"]), "1283940661")
+        XCTAssertEqual(RustDeskCMBody.peerID(in: ["Office", "(192.168.1.20)"]), "192.168.1.20")
+        XCTAssertEqual(RustDeskCMBody.peerID(in: ["Dev", "(work_pc-01)"]), "work_pc-01")
+        XCTAssertNil(RustDeskCMBody.peerID(in: ["00:12:34", "(00:12:34)", "(Waiting)", "(办公室电脑)", "1283940661"]))
     }
 
     func testUUAndRustDeskKeysStaySeparateForOnePhone() {

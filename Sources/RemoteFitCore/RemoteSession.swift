@@ -34,6 +34,10 @@ public struct RemoteSessionSnapshot: Equatable, Sendable {
     public var rustDeskDevice: RemoteDevice?
     /// Peers to show in the device list: every visible CM id, or the cached id if that window is closed.
     public var rustDeskDevices: [RemoteDevice] = []
+    /// Last RustDesk CM identify status (e.g. read, permission_missing, no_window, unidentified, multiple_peers).
+    public var rustDeskIdentifyStatus: String?
+    /// True after consecutive unidentified RustDesk samples while connected (panel may show a hint).
+    public var rustDeskIdentifyExhausted = false
     public var unknown: Set<RemoteSoftware>
     /// A pending vendor authorization can finish without another power notification.
     public var recheckAfter: TimeInterval?

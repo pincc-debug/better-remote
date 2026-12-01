@@ -1339,27 +1339,39 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func updateIdentifyHint(from snapshot: RemoteSessionSnapshot) {
         // A recognized device intentionally inheriting defaults needs no setup warning.
-        if snapshot.uuDevice != nil {
+        if snapshot.uuDevice != nil || snapshot.rustDeskDevice != nil {
             panelModel.identifyHint = nil
             return
         }
-        let device = snapshot.uuDevice
-        let deviceHasPreset: Bool = {
-            guard let id = device?.id,
-                  let presetID = preferences.configuration(for: id).autoResolutionPresetID,
-                  preferences.customPresets.contains(where: { $0.id == presetID }) else { return false }
-            return true
-        }()
         let hasDefault = preferences.customPresets.contains { $0.id == preferences.autoResolutionPresetID }
-        let hint = UUIdentifyHintBuilder.build(
-            status: snapshot.uuIdentifyStatus,
-            device: device,
-            deviceHasPreset: deviceHasPreset,
-            defaultResolutionEnabled: preferences.configuration(for: nil).autoResolutionEnabled,
-            hasDefaultPreset: hasDefault,
-            exhausted: snapshot.uuIdentifyExhausted,
-            deviceResolutionEnabled: preferences.deviceResolutionEnabled
-        )
+        let defaultResolutionEnabled = preferences.configuration(for: nil).autoResolutionEnabled
+        let hint: UUIdentifyHint?
+        if snapshot.active == [.rustDesk] {
+            hint = UUIdentifyHintBuilder.buildRustDesk(
+                status: snapshot.rustDeskIdentifyStatus,
+                device: snapshot.rustDeskDevice,
+                defaultResolutionEnabled: defaultResolutionEnabled,
+                hasDefaultPreset: hasDefault,
+                exhausted: snapshot.rustDeskIdentifyExhausted
+            )
+        } else {
+            let device = snapshot.uuDevice
+            let deviceHasPreset: Bool = {
+                guard let id = device?.id,
+                      let presetID = preferences.configuration(for: id).autoResolutionPresetID,
+                      preferences.customPresets.contains(where: { $0.id == presetID }) else { return false }
+                return true
+            }()
+            hint = UUIdentifyHintBuilder.build(
+                status: snapshot.uuIdentifyStatus,
+                device: device,
+                deviceHasPreset: deviceHasPreset,
+                defaultResolutionEnabled: defaultResolutionEnabled,
+                hasDefaultPreset: hasDefault,
+                exhausted: snapshot.uuIdentifyExhausted,
+                deviceResolutionEnabled: preferences.deviceResolutionEnabled
+            )
+        }
         if panelModel.identifyHint != hint { panelModel.identifyHint = hint }
     }
 
@@ -1370,8 +1382,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .retry:
             Task { [remoteProbe] in
                 await remoteProbe.retryUUIdentify()
+                await remoteProbe.retryRustDeskIdentify()
             }
-            // Connected UU keeps recheckAfter=1; next sample will identify again.
+            // Connected UU / RustDesk keep recheckAfter=1; next sample will identify again.
         case .openSettings:
             showSettings(page: .connection)
         }

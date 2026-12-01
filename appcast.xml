@@ -5,6 +5,15 @@
     <language>zh-CN</language>
 <!-- ITEMS -->
     <item>
+      <title>0.9.12</title>
+      <pubDate>Tue, 01 Dec 2026 02:10:01 +0000</pubDate>
+      <sparkle:version>216</sparkle:version>
+      <sparkle:shortVersionString>0.9.12</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[<h3>0.9.12 更新内容</h3><ul><li>修复 RustDesk 新设备连接后未显示在设备列表的问题：支持带主机名后缀（ID@主机名）、局域网 IP 直连、自定义字母数字 ID 以及设置了别名的设备，并补充连接管理窗口内容与跨桌面兜底读取。</li><li>补齐 RustDesk 设备识别异常提示（缺少辅助功能权限、未找到连接管理窗口、多设备同时连接等）及诊断日志记录。</li></ul>]]></description>
+      <enclosure url="https://github.com/pincc-debug/better-remote/releases/download/v0.9.12/Better-Remote-0.9.12.dmg" type="application/octet-stream" sparkle:edSignature="2XfiiHTQLdE+kjsBnHTDUHbUcyrvLgMzMp3R2vF14EPB6qTAgYnVWfBMDqB6tUUJ6OLRVZubg1B370aC3QwBCA==" length="9093217" />
+    </item>
+    <item>
       <title>0.9.11</title>
       <pubDate>Mon, 23 Nov 2026 12:57:47 +0000</pubDate>
       <sparkle:version>215</sparkle:version>

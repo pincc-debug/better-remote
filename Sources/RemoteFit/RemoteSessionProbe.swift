@@ -11,6 +11,10 @@ actor RemoteSessionProbe {
     private var uuIdentifyStatus: String?
     private var uuDevice: RemoteDevice?
     private var rustDeskIdentity = RustDeskSessionIdentity()
+    private var rustDeskUnidentifiedSamples = 0
+    private var lastRustDeskDiagnostic: String?
+    /// Wait ~8 s before surfacing an unidentified RustDesk hint so normal password-entry startup stays quiet.
+    private static let rustDeskHintDelaySamples = 8
     /// After within-call AX retries, allow a few more sample cycles before stopping.
     private static let uuIdentifyMaxFailures = 3
     private var anyDeskTrace = AnyDeskTraceReader()
@@ -120,20 +124,49 @@ actor RemoteSessionProbe {
         switch await RustDeskSessionReader.read() {
         case .absent, .idle:
             _ = rustDeskIdentity.sample(sessionConnected: false, visiblePeerIDs: [])
+            rustDeskUnidentifiedSamples = 0
+            lastRustDeskDiagnostic = nil
             snapshot.active.remove(.rustDesk)
             snapshot.unknown.remove(.rustDesk)
             snapshot.rustDeskDevice = nil
             snapshot.rustDeskDevices = []
+            snapshot.rustDeskIdentifyStatus = nil
+            snapshot.rustDeskIdentifyExhausted = false
         case .unknown:
             snapshot.unknown.insert(.rustDesk)
             snapshot.active.remove(.rustDesk)
             scheduleRecheck(1, on: &snapshot)
-        case .connected(let peerIDs):
+        case .connected(let read):
             snapshot.unknown.remove(.rustDesk)
             snapshot.active.insert(.rustDesk)
-            let sampled = rustDeskIdentity.sample(sessionConnected: true, visiblePeerIDs: peerIDs)
+            let sampled = rustDeskIdentity.sample(sessionConnected: true, visiblePeerIDs: read.peerIDs)
             snapshot.rustDeskDevice = sampled.sessionDevice
             snapshot.rustDeskDevices = sampled.devices
+            let status: String
+            let exhausted: Bool
+            if sampled.sessionDevice != nil {
+                rustDeskUnidentifiedSamples = 0
+                status = "read"
+                exhausted = false
+            } else if sampled.devices.count > 1 {
+                rustDeskUnidentifiedSamples = 0
+                status = "multiple_peers"
+                exhausted = true
+            } else if !read.axTrusted {
+                status = "permission_missing"
+                exhausted = true
+            } else {
+                rustDeskUnidentifiedSamples += 1
+                status = (read.axWindowCount == 0 && read.cgWindowCount == 0) ? "no_window" : "unidentified"
+                exhausted = rustDeskUnidentifiedSamples >= Self.rustDeskHintDelaySamples
+            }
+            snapshot.rustDeskIdentifyStatus = status
+            snapshot.rustDeskIdentifyExhausted = exhausted
+            let summary = read.diagnosticSummary(resolvedPeers: sampled.devices.map(\.name), status: status)
+            if summary != lastRustDeskDiagnostic {
+                lastRustDeskDiagnostic = summary
+                OperationDiagnostics.write(summary)
+            }
             scheduleRecheck(1, on: &snapshot)
         }
         return snapshot
@@ -149,6 +182,12 @@ actor RemoteSessionProbe {
         uuIdentifyFailures = 0
         uuIdentifyStatus = nil
         uuDevice = nil
+    }
+
+    /// User tapped「重试」on a RustDesk unidentified hint: reset the delay counter and re-log next read.
+    func retryRustDeskIdentify() {
+        rustDeskUnidentifiedSamples = 0
+        lastRustDeskDiagnostic = nil
     }
 
     private static func isTerminalIdentifyFailure(_ status: String) -> Bool {

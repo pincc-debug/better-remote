@@ -1,4 +1,9 @@
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 
 /// Stable device-id prefixes. UU and RustDesk stay distinct even for one phone.
 public enum RemoteDeviceKey {
@@ -12,20 +17,129 @@ public enum RemoteDeviceIdentity {
     }
 }
 
-/// Connection Manager window title `{peerId} - RustDesk`, for example `1283940661 - RustDesk`.
-/// Only a decimal peer id is a device key. A source address is not.
+/// Connection Manager window title `{label} - RustDesk`, where RustDesk builds `{label}` as:
+/// `{peerId}`, `{peerId}@{hostname}`, `{alias}`, or `{alias}@{hostname}`.
 public enum RustDeskWindowTitle {
-    public static func peerID(in title: String) -> String? {
-        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let separator = trimmed.range(of: " - ") else { return nil }
-        let id = trimmed[..<separator.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
-        let suffix = trimmed[separator.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
-        guard suffix == "RustDesk", isPeerID(id) else { return nil }
-        return id
+    public struct ParsedTitle: Equatable, Sendable {
+        public var peerID: String
+        /// True when `peerID` is a pure numeric RustDesk ID (never an alias).
+        public var isNumericID: Bool
+        /// True when `peerID` matches a numeric ID, IP address, or custom ASCII ID.
+        public var isCanonical: Bool
+
+        public init(peerID: String, isNumericID: Bool, isCanonical: Bool) {
+            self.peerID = peerID
+            self.isNumericID = isNumericID
+            self.isCanonical = isCanonical
+        }
     }
 
-    public static func isPeerID(_ id: String) -> Bool {
+    private static let reservedWindowLabels: Set<String> = [
+        "rustdesk",
+        "file transfer",
+        "remote desktop",
+        "port forward",
+        "view camera",
+        "terminal",
+        "waiting",
+    ]
+
+    public static func peerID(in title: String) -> String? {
+        parse(title)?.peerID
+    }
+
+    public static func parse(_ title: String) -> ParsedTitle? {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let separator = trimmed.range(of: " - ", options: .backwards) else { return nil }
+        let rawLabel = trimmed[..<separator.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
+        let suffix = trimmed[separator.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
+        guard suffix == "RustDesk", !rawLabel.isEmpty, !isReservedWindowLabel(rawLabel) else { return nil }
+
+        // RustDesk appends `@<hostname>` when a peer entry has a cached hostname.
+        if let firstAt = rawLabel.firstIndex(of: "@") {
+            let head = rawLabel[..<firstAt].trimmingCharacters(in: .whitespacesAndNewlines)
+            if isCanonicalPeerID(head) {
+                return ParsedTitle(peerID: head, isNumericID: isNumericPeerID(head), isCanonical: true)
+            }
+            if let lastAt = rawLabel.lastIndex(of: "@") {
+                let aliasHead = rawLabel[..<lastAt].trimmingCharacters(in: .whitespacesAndNewlines)
+                let hostTail = rawLabel[rawLabel.index(after: lastAt)...].trimmingCharacters(in: .whitespacesAndNewlines)
+                if !aliasHead.isEmpty, !hostTail.isEmpty, isPeerID(aliasHead) {
+                    return ParsedTitle(peerID: aliasHead, isNumericID: false, isCanonical: false)
+                }
+            }
+        }
+
+        if isCanonicalPeerID(rawLabel) {
+            return ParsedTitle(peerID: rawLabel, isNumericID: isNumericPeerID(rawLabel), isCanonical: true)
+        }
+        if isPeerID(rawLabel) {
+            return ParsedTitle(peerID: rawLabel, isNumericID: false, isCanonical: false)
+        }
+        return nil
+    }
+
+    public static func isNumericPeerID(_ id: String) -> Bool {
         !id.isEmpty && id.count <= 32 && id.utf8.allSatisfy { $0 >= 48 && $0 <= 57 }
+    }
+
+    public static func isIPAddress(_ id: String) -> Bool {
+        guard !id.isEmpty, id.count <= 64 else { return false }
+        var ipv4 = in_addr()
+        if inet_pton(AF_INET, id, &ipv4) == 1 { return true }
+        var ipv6 = in6_addr()
+        return inet_pton(AF_INET6, id, &ipv6) == 1
+    }
+
+    /// Custom/self-hosted RustDesk peer IDs: ASCII letters, digits, `_`, `-` (3..64 chars).
+    public static func isCustomPeerID(_ id: String) -> Bool {
+        guard id.count >= 3, id.count <= 64, !isReservedWindowLabel(id) else { return false }
+        var hasAlnum = false
+        for byte in id.utf8 {
+            let isDigit = byte >= 48 && byte <= 57
+            let isUpper = byte >= 65 && byte <= 90
+            let isLower = byte >= 97 && byte <= 122
+            if isDigit || isUpper || isLower {
+                hasAlnum = true
+            } else if byte != 95 && byte != 45 { // `_` or `-`
+                return false
+            }
+        }
+        return hasAlnum
+    }
+
+    public static func isCanonicalPeerID(_ id: String) -> Bool {
+        !isReservedWindowLabel(id) && (isNumericPeerID(id) || isIPAddress(id) || isCustomPeerID(id))
+    }
+
+    /// Accepts canonical IDs (numeric, IP, custom ASCII) as well as fallback alias labels from `--cm`.
+    public static func isPeerID(_ id: String) -> Bool {
+        let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed == id, trimmed.count <= 128, !isReservedWindowLabel(trimmed) else { return false }
+        return !trimmed.unicodeScalars.contains {
+            CharacterSet.newlines.contains($0) || CharacterSet.controlCharacters.contains($0)
+        }
+    }
+
+    private static func isReservedWindowLabel(_ label: String) -> Bool {
+        let lower = label.lowercased()
+        if reservedWindowLabels.contains(lower) { return true }
+        return reservedWindowLabels.contains { lower.hasSuffix(" - \($0)") }
+    }
+}
+
+/// Extracts canonical peer IDs from RustDesk CM `_CmHeader` text nodes rendered as `({peerId})`.
+public enum RustDeskCMBody {
+    public static func peerID(in texts: [String]) -> String? {
+        for raw in texts {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard trimmed.hasPrefix("("), trimmed.hasSuffix(")"), trimmed.count >= 3 else { continue }
+            let inner = String(trimmed.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
+            if RustDeskWindowTitle.isCanonicalPeerID(inner) {
+                return inner
+            }
+        }
+        return nil
     }
 }
 
